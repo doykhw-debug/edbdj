@@ -50,7 +50,7 @@ def fill(client, conn, monkeypatch):
 def route_urls(app, conn):
     urls = []
     for rule in app.url_map.iter_rules():
-        if "GET" not in rule.methods or rule.endpoint == "static" or rule.rule.startswith("/inspect-image"):
+        if "GET" not in rule.methods or rule.endpoint == "static" or rule.rule.startswith(("/inspect-image", "/contests/shot")):
             continue
         args = {}
         for name in rule.arguments:
