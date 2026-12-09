@@ -2443,6 +2443,72 @@ def create_app(data_dir: str | None = None) -> Flask:
             flash(f"앱을 켜지 못했습니다: {e}", "error")
         return redirect(url_for("ldplayer_page", app=app_))
 
+    # ── 공모전·이벤트 자동 응모 (1.07, 매주 월요일 · 에고라이트) ──────────────
+    @app.get("/contests")
+    def contests_page():
+        from . import contests as ct
+
+        status = request.args.get("status", "")
+        q = "SELECT * FROM contests" + (" WHERE status = ?" if status in ct.STATUS else "") + \
+            " ORDER BY CASE status WHEN 'applied' THEN 0 WHEN 'needs_user' THEN 1 WHEN 'found' THEN 2 ELSE 3 END, id DESC LIMIT 300"
+        rows = g.conn.execute(q, (status,) if status in ct.STATUS else ()).fetchall()
+        counts = dict(g.conn.execute("SELECT status, COUNT(*) FROM contests GROUP BY status").fetchall())
+        items = [{**dict(r), "rules": json.loads(r["rules"] or "{}")} for r in rows]
+        return render_template("contests.html", items=items, counts=counts, status=status, ct=ct,
+                               settings={k: ct.get(g.conn, k) for k in ct.DEFAULTS}, me=ct.me(g.conn),
+                               scopes=set((ct.get(g.conn, "contest.scopes") or "").split(",")),
+                               ego=ct.find_ego(ct.get(g.conn, "contest.ego_path")),
+                               last_week=db.get_setting(g.conn, ct.LAST_KEY), started=db.get_setting(g.conn, ct.STARTED_KEY),
+                               log=db.get_setting(g.conn, ct.LOG_KEY), region=db.get_profile(g.conn).get("region"),
+                               experiences=len(ct.experiences(g.conn)), server_mode=server.is_server())
+
+    @app.post("/contests/settings")
+    def contests_settings():
+        from . import contests as ct
+
+        db.set_setting(g.conn, "contest.enabled", "1" if request.form.get("enabled") else "0")
+        for key, pattern in (("hour", r"\d{1,2}"), ("max_per_week", r"\d{1,3}")):
+            value = form(key).strip()
+            if re.fullmatch(pattern, value):
+                db.set_setting(g.conn, f"contest.{key}", str(min(int(value), 23 if key == "hour" else 100)))
+        db.set_setting(g.conn, "contest.scopes", ",".join(s for s in ct.SCOPES if request.form.get(f"scope_{s}")))
+        db.set_setting(g.conn, "contest.ego_path", form("ego_path").strip())
+        for k in ct.ME_KEYS:                         # 내 정보: 이 PC 데이터베이스에만 (기록에 남기지 않음)
+            if k in request.form:
+                db.set_setting(g.conn, f"contest.me.{k}", form(k).strip()[:200])
+        db.log(g.conn, "contest", "공모전 자동 응모 설정을 저장했습니다")
+        flash("공모전 자동 응모 설정을 저장했습니다.")
+        return redirect(url_for("contests_page"))
+
+    @app.post("/contests/run")
+    def contests_run():
+        from . import contests as ct
+
+        if server.is_server():
+            flash("공모전 응모는 PC(에고라이트가 있는 컴퓨터)에서만 합니다.", "warn")
+        elif not ct.find_ego(ct.get(g.conn, "contest.ego_path")):
+            flash("에고라이트의 ego-browser 명령을 찾지 못했습니다 — 에고라이트를 설치하고 첫 설정을 마치세요.", "error")
+        else:
+            ct.start(g.conn)
+            flash("공모전·이벤트 찾기·응모를 뒤에서 시작했습니다 (에고라이트 · 몇십 분 걸릴 수 있음).")
+        return redirect(url_for("contests_page"))
+
+    @app.post("/contests/<int:cid>/retry")
+    def contests_retry(cid):
+        g.conn.execute("UPDATE contests SET status = 'found', tries = 0, reason = '다시 하기', updated_at = ? WHERE id = ?",
+                       (db.now(), cid))
+        g.conn.commit()
+        flash("다음 찾기·응모 때 다시 해 봅니다 ('지금 찾기·응모'를 누르면 바로).")
+        return redirect(url_for("contests_page"))
+
+    @app.get("/contests/shot/<name>")
+    def contests_shot(name):
+        from . import contests as ct
+
+        if not re.fullmatch(r"contest_\d+\.png", name):
+            abort(404)
+        return send_from_directory(ct.folder(), name, max_age=0)
+
     # ── PC 다운 원인 찾기 (1.00) ─────────────────────────────────
     def pc_check_file():
         return db.data_dir() / "inspect" / "pc_check.json"

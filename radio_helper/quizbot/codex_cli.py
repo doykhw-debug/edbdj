@@ -222,19 +222,20 @@ def _json_text(text: str):
 
 
 def run(system: str, user: str, schema: dict | None = None, images=(), search: bool = False, model: str | None = None,
-        effort: str | None = None, timeout: float = TIMEOUT, exe: list[str] | None = None, runner=None) -> dict:
+        effort: str | None = None, timeout: float = TIMEOUT, exe: list[str] | None = None, runner=None,
+        commands: str = "") -> dict:
     """codex exec 한 번. images: [(설명, JPEG 바이트)]. → {text, data(구조화 결과), usage(토큰 수), model(쓴 모델)}
     고른 모델을 이 계정에서 못 쓰면 Codex 기본 모델로 한 번 다시 한다 (model 칸에 그렇게 적음)."""
     try:
-        return _run_once(system, user, schema, images, search, model, effort, timeout, exe, runner)
+        return _run_once(system, user, schema, images, search, model, effort, timeout, exe, runner, commands)
     except CodexCliError as e:
         if not model or not _model_problem(str(e)):
             raise
-        done = _run_once(system, user, schema, images, search, None, effort, timeout, exe, runner)
+        done = _run_once(system, user, schema, images, search, None, effort, timeout, exe, runner, commands)
         return {**done, "model": f"Codex 기본 ({model} 은 이 계정에서 못 씀)"}
 
 
-def _run_once(system, user, schema, images, search, model, effort, timeout, exe, runner) -> dict:
+def _run_once(system, user, schema, images, search, model, effort, timeout, exe, runner, commands="") -> dict:
     if limited():
         raise CodexCliError(f"{MESSAGES['limit']} {pause_note()} 쉬는 중.", "limit")
     exe = exe or find_codex()
@@ -244,8 +245,10 @@ def _run_once(system, user, schema, images, search, model, effort, timeout, exe,
     try:
         last = os.path.join(work, "last.txt")
         cmd = exe + (["--search"] if search else []) + [
-            "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--json", "--color", "never",
-            "-C", work, "-o", last] + LEAN
+            "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox",
+            # commands(1.07): 그 명령(예: ego-browser)을 실행해야 할 때만 쓰기·네트워크를 연다 (지시로 그 명령만 쓰게 함)
+            "workspace-write" if commands else "read-only", "--json", "--color", "never",
+            "-C", work, "-o", last] + LEAN + (["-c", "sandbox_workspace_write.network_access=true"] if commands else [])
         base = os.path.join(work, "instructions.md")
         Path(base).write_text(BASE_INSTRUCTIONS, encoding="utf-8")
         cmd += ["-c", f"model_instructions_file={json.dumps(base)}"]
@@ -263,8 +266,9 @@ def _run_once(system, user, schema, images, search, model, effort, timeout, exe,
             Path(path).write_bytes(data)
             cmd += ["-i", path]
             labels.append(f"사진 {n + 1}: {label}")
-        prompt = ("[지시]\n" + system + "\n- 명령 실행·파일 읽기 같은 도구는 쓰지 말고"
-                  + (" (웹 검색만 써도 됨)" if search else "") + " 바로 답합니다.\n\n"
+        rule = (f"\n- 명령은 `{commands}` 로 시작하는 것만 실행합니다. 다른 명령·파일 읽기는 하지 않습니다.\n\n" if commands else
+                "\n- 명령 실행·파일 읽기 같은 도구는 쓰지 말고" + (" (웹 검색만 써도 됨)" if search else "") + " 바로 답합니다.\n\n")
+        prompt = ("[지시]\n" + system + rule
                   + ("[붙인 사진]\n" + "\n".join(labels) + "\n\n" if labels else "") + "[입력]\n" + user)
         cmd.append("-")
         try:

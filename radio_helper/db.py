@@ -295,6 +295,29 @@ CREATE TABLE IF NOT EXISTS story_library (
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
+
+-- 1.07 공모전·이벤트 자동 응모 (매주 월요일, 에고라이트)
+CREATE TABLE IF NOT EXISTS contests (
+    id            INTEGER PRIMARY KEY,
+    url           TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    host          TEXT,
+    kind          TEXT NOT NULL DEFAULT 'other',  -- story / naming / slogan / simple / other
+    scope         TEXT,                           -- public / local / company / sites
+    deadline      TEXT,                           -- YYYY-MM-DD
+    prize         TEXT,
+    summary       TEXT,
+    rules         TEXT,                           -- 응모 조건 (JSON)
+    status        TEXT NOT NULL DEFAULT 'found',  -- found / skipped / applied / needs_user / failed
+    reason        TEXT,
+    entry         TEXT,                           -- 응모한 글
+    experience_id INTEGER,                        -- 사연·수기에 쓴 실제 경험
+    tries         INTEGER NOT NULL DEFAULT 0,
+    evidence      TEXT,                           -- 응모 화면 사진 파일 (data/contests)
+    found_at      TEXT NOT NULL,
+    applied_at    TEXT,
+    updated_at    TEXT NOT NULL
+);
 """
 
 PROFILE_KEYS = [

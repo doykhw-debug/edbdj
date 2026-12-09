@@ -164,7 +164,8 @@ def pause_note() -> str:
 
 
 def run(system: str, content, schema: dict | None = None, tools: tuple[str, ...] = (), model: str | None = None,
-        effort: str | None = None, timeout: float = TIMEOUT, exe: list[str] | None = None) -> dict:
+        effort: str | None = None, timeout: float = TIMEOUT, exe: list[str] | None = None,
+        allow: tuple[str, ...] = ()) -> dict:
     """claude -p 한 번. content: 글 또는 메시지 블록 목록(사진 포함). → {text, data(구조화 결과), texts(중간 글 포함)}"""
     if limited():
         raise ClaudeCliError(f"{MESSAGES['limit']} {pause_note()} 쉬는 중.", "limit")
@@ -174,8 +175,8 @@ def run(system: str, content, schema: dict | None = None, tools: tuple[str, ...]
     cmd = exe + ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                  "--system-prompt", system, "--tools", ",".join(tools), "--strict-mcp-config",
                  "--no-session-persistence"]
-    if tools:
-        cmd += ["--allowedTools", ",".join(tools)]
+    if tools:   # allow(1.07): 도구 안에서도 허락한 명령만 (예: 'Bash(ego-browser:*)' — 에고라이트 명령만 실행)
+        cmd += ["--allowedTools", ",".join(allow or tools)]
     if schema is not None:
         cmd += ["--json-schema", json.dumps(schema)]
     if model:

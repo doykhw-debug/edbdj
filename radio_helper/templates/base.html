@@ -26,6 +26,7 @@
     {% endif %}
     <a href="{{ url_for('evidence_page') }}" class="{{ 'on' if ep.startswith('evidence') }}">증거 사진</a>
     <a href="{{ url_for('gifts') }}" class="{{ 'on' if ep == 'gifts' }}">선물 기록</a>
+    <a href="{{ url_for('contests_page') }}" class="{{ 'on' if ep.startswith('contests') }}">공모전</a>
     <a href="{{ url_for('corners') }}" class="{{ 'on' if ep.startswith('corner') }}">코너</a>
     <a href="{{ url_for('programs') }}" class="{{ 'on' if ep.startswith('program') }}">프로그램</a>
     <a href="{{ url_for('people_page') }}" class="{{ 'on' if ep in ('people_page', 'person_page', 'library', 'library_item') }}">인물</a>
