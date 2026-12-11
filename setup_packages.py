@@ -7,6 +7,10 @@ radio_helper 패키지를 쓰지 않는다 (패키지가 아직 없을 때 도�
 - 인터넷이 잠깐 끊겨 설치가 실패해도, 이미 설치돼 있으면 그대로 켠다 (설치 명령의 성공이 아니라 실제로 있는지를 본다).
 - 너무 새 Python(예: 3.15)에는 음성 인식(faster-whisper)이 아직 없다. 그때는 종료 코드 3·4 로 알려
   start_windows.bat 이 Python 3.12/3.11 로 .venv 를 다시 만든다.
+- 1.08: 사용자 PC 에서 pip 가 'assert os.path.exists(pyc_path)' 로 멈췄다 (설치하며 만든 .pyc 를 백신 실시간 검사가 잠깐 잡아
+  pip 가 못 보는 알려진 pip 버그). → 설치 때 .pyc 를 만들지 않는다(--no-compile, 처음 켤 때 Python 이 알아서 만듦).
+  그때 반만 설치된 pywin32(pywin32.pth 는 있는데 pywin32_bootstrap 이 없음 → 켤 때마다 'Error processing line 7 of pywin32.pth')는
+  찾아서 다시 설치한다. 설치된 것은 find_spec 만이 아니라 실제로 import 해 보고, 안 되는 것은 그 패키지를 강제로 다시 설치한다.
 
 종료 코드: 0 모두 있음 · 1 퀴즈 부품 일부 없음(관리 화면은 됨) · 2 관리 화면 패키지 없음(켤 수 없음)
           3 = 1 이면서 Python 버전이 맞지 않음 · 4 = 2 이면서 Python 버전이 맞지 않음
@@ -33,8 +37,39 @@ def supported(version=None) -> bool:
     return SUPPORTED[0] <= v <= SUPPORTED[1]
 
 
+PIP_FLAGS = ["-q", "--disable-pip-version-check", "--no-compile"]   # --no-compile: 1.08 (백신과 .pyc 가 부딪히는 pip 버그 피함)
+
+
 def pip(args, run=subprocess.run) -> bool:
-    return run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *args]).returncode == 0
+    return run([sys.executable, "-m", "pip", "install", *PIP_FLAGS, *args]).returncode == 0
+
+
+def site_packages() -> Path | None:
+    for p in sys.path:
+        if p.replace("\\", "/").rstrip("/").endswith("site-packages") and Path(p).is_dir():
+            return Path(p)
+    return None
+
+
+def pywin32_broken(site: Path | None = None) -> bool:
+    """pywin32 가 반만 설치됐는지: pywin32.pth 는 있는데 그것이 부르는 pywin32_bootstrap 이 없음."""
+    site = site or site_packages()
+    if site is None or not (site / "pywin32.pth").exists():
+        return False
+    return not any((site / d / "pywin32_bootstrap.py").exists() for d in ("win32/lib", "win32\\lib", "."))
+
+
+def heal_pywin32(run=subprocess.run, site: Path | None = None) -> bool:
+    """반만 설치된 pywin32 를 지우고 다시 설치한다 (pywinauto 가 이것을 씀). → 고쳤는지"""
+    site = site or site_packages()
+    if site is None or not pywin32_broken(site):
+        return False
+    print("[setup] pywin32 가 반만 설치돼 있어(pywin32_bootstrap 없음) 다시 설치합니다...")
+    try:
+        (site / "pywin32.pth").unlink()
+    except OSError:
+        pass
+    return pip(["--force-reinstall", "--no-deps", "pywin32"], run)
 
 
 def requirement_lines(path: Path) -> list[str]:
@@ -47,17 +82,33 @@ def requirement_lines(path: Path) -> list[str]:
     return out
 
 
-def missing(modules: dict, find=importlib.util.find_spec) -> list[str]:
+def missing(modules: dict, find=importlib.util.find_spec, load=None) -> list[str]:
+    """없거나 import 가 안 되는 것의 이름. load(1.08): 있어 보여도 실제로 불러 본다 (반만 설치된 것을 잡게)."""
     importlib.invalidate_caches()   # 방금 설치한 것도 보이게
     out = []
     for mod, label in modules.items():
         try:
             found = find(mod) is not None
-        except (ImportError, ValueError):
+            if found and load is not None:
+                load(mod)
+        except Exception:               # ImportError 만이 아니라 불러오다 나는 어떤 오류도 '없음'으로
             found = False
         if not found and label not in out:
             out.append(label)
     return out
+
+
+# import 가 안 되는 부품 → 다시 설치할 pip 이름 (의존하는 것까지, 1.08)
+REINSTALL = {"PyAudioWPatch (PC 소리 녹음)": ["PyAudioWPatch"], "pywinauto (고릴라 화면 조작)": ["pywin32", "pywinauto"],
+             "faster-whisper (음성 인식)": ["ctranslate2", "faster-whisper"], "numpy": ["numpy"], "keyring": ["keyring"],
+             "Pillow": ["Pillow"], "anthropic": ["anthropic"]}
+
+
+def reinstall_broken(labels: list[str], run=subprocess.run) -> None:
+    for label in labels:
+        for name in REINSTALL.get(label, []):
+            print(f"[setup] {label}: 불러올 수 없어 {name} 을(를) 다시 설치합니다...")
+            pip(["--force-reinstall", "--no-deps", name], run)
 
 
 def has_nvidia() -> bool:
@@ -82,8 +133,14 @@ def main(root=None, run=subprocess.run, find=importlib.util.find_spec, nvidia=No
         if not pip(["-r", str(root / "requirements-gpu.txt")], run):
             print("[setup] GPU 부품을 설치하지 못했습니다. 음성 인식은 CPU로 합니다 (조금 느림).")
 
+    heal_pywin32(run)
+    all_quiz = {**QUIZ, **(QUIZ_WINDOWS if sys.platform == "win32" else {})}
+    load = importlib.import_module if find is importlib.util.find_spec else None   # 시험에서는 가짜 find 만
     core = missing(CORE, find)
-    quiz = missing({**QUIZ, **(QUIZ_WINDOWS if sys.platform == "win32" else {})}, find)
+    quiz = missing(all_quiz, find, load)
+    if quiz and load is not None:          # 1.08: 있어 보이는데 못 불러오는 것은 강제로 다시 설치하고 한 번 더 본다
+        reinstall_broken([q for q in quiz if q not in missing(all_quiz, find)], run)
+        quiz = missing(all_quiz, find, load)
     fits = supported()
     if core:
         print(f"[setup] 관리 화면을 켤 수 없습니다 — 없는 것: {', '.join(core)} (Python {version})")

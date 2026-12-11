@@ -76,7 +76,7 @@ def start_pip(conn: sqlite3.Connection, root: Path = ROOT, popen=subprocess.Pope
     name = f"repair_{time.strftime('%Y%m%d_%H%M%S')}.log"
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with open(log_dir / name, "w", encoding="utf-8") as out:
-        popen([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
+        popen([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-compile", "-r",
                str(root / "requirements-quiz.txt")], stdout=out, stderr=subprocess.STDOUT, cwd=str(root),
               creationflags=flags)
     db.set_setting(conn, "repair.pip_at", db.now())

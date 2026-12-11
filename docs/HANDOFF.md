@@ -1,4 +1,4 @@
-# 인수 문서 — 지금 상태와 남은 일 (2026-12-09, 1.07 기준)
+# 인수 문서 — 지금 상태와 남은 일 (2026-12-11, 1.08 기준)
 
 ## 무엇을 하는 프로그램인가
 윈도우 PC 에서 도는 Flask 관리 화면(127.0.0.1:5000) + 듣기 실행기(quizbot). 라디오 앱 소리를 받아쓰고(faster-whisper, RTX 5070 Ti),
@@ -58,6 +58,7 @@
 | 1.05 | 사용자 요청 Claude 모델 고르기: answerer.CLAUDE_MODELS(haiku-5-5·sonnet-5-5 기본·opus-5-5·fable-5-1) + 직접 입력, /quizbot/settings 의 claude_model → quizbot.model (일반 설정 목록에서는 뺌). claude_request_options: fallbacks "default" 는 FALLBACK_MODELS 만, claude_search_tool: web_search_20260209 는 NEW_SEARCH_MODELS 만 (Haiku 5.5 등은 20250305) |
 | 1.06 | 사용자 'api 아닌 pc 구독제에서 똑같이': Claude 모델 select 를 quizbot.html 구독 칸(billing_fallback 위)으로 옮김. 구독 경로(cli.run model=self.model)는 1.05 에서도 적용됐음 — 시험 추가 |
 | 1.07 | 공모전 자동 응모(사용자 결정: 완전 자동 제출 · 개인정보 6종 · 사연은 실제 경험만 · 이름짓기/간단 참여 AI · 범위 4종): contests.py + contests 표 + /contests. 매주 월요일 contest.hour 이후 tick → launch `python -m radio_helper.contests run`. 작업자 worker(): Claude 구독→claude_cli.run(tools Bash, allow 'Bash(ego-browser:*)'), ChatGPT→codex_cli.run(commands='ego-browser' → workspace-write+network). 찾기(CONTEST_SCHEMA)→screen(마감·결제·첨부·자격·AI금지·빈 내 정보·경험)→본인인증/가입은 needs_user→write_entry(answerer._call, 사연은 user_confirmed 경험 id 검증)→apply(APPLY_SCHEMA, 화면 사진 data/contests/contest_N.png). 내 정보 contest.me.* 는 기록에 안 남김. ego lite 실제 동작(ego-browser skill 명령) 미확인 |
+| 1.08 | 사용자 PC pip `assert os.path.exists(pyc_path)`(백신+pyc 알려진 버그) → setup_packages PIP_FLAGS --no-compile, heal_pywin32(.pth 있고 bootstrap 없음 → 삭제+force-reinstall), missing(load=import_module)+reinstall_broken; repair.start_pip·bat 에도 --no-compile. 공모전 E2E 를 이 환경의 실제 Claude Code + 가짜 ego-browser(scratch) 로 돌림: worker allow 'Bash(ego-browser:*)' bare 이름 + PATH, 중괄호 금지 지시(Claude Code 'expansion obfuscation' 차단), eligible 모르면 true, 응모 글은 '칸 이름: 내용' 줄로 모든 칸, due()는 월요일 놓치면 그 주 처음 켤 때, ai_banned 는 모든 kind. 실제 ego lite 미확인 |
 
 ## Aside 규칙 요약 (사용자가 Aside 작업지침으로 정함 — 코드에 반영됨, 설정 boards.aside_rules)
 - 정본 파일: 사용자 PC artifacts 폴더의 `나머지게시판_이어쓰기.json`·`실제등록_증빙.json`·`제출결과_미확인_보류.json`(+ `현재2804항목_참여유형_운영대상.csv`).

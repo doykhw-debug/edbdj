@@ -24,7 +24,7 @@ def contest(url, kind="naming", **over):
 FOUND = [
     contest("https://a.go.kr/001"),                                             # 이름짓기 → 응모
     contest("https://a.go.kr/002", kind="story", topic="가족과 함께한 순간", fields=["name", "phone", "address"]),
-    contest("https://a.go.kr/003", ai_banned=True),                             # AI 금지 → 건너뜀
+    contest("https://a.go.kr/003", ai_banned=True),                             # AI 금지 → 건너뜀 (1.08: 사연·수기도)
     contest("https://a.go.kr/004", kind="simple", fields=["name", "email"]),   # 이메일 없음 → 건너뜀
     contest("https://a.go.kr/005", needs_payment=True),
     contest("https://a.go.kr/006", deadline="2026-12-01"),                      # 마감 지남
@@ -67,13 +67,14 @@ def setup(conn):
 def test_monday_once_a_week_after_set_hour(conn):
     launched = []
     launch = lambda args: launched.append(args) or "contests_x.log"   # noqa: E731
-    assert not ct.tick(conn, datetime(2026, 12, 14, 9, 0), launch)              # 10시 전
-    assert not ct.tick(conn, datetime(2026, 12, 15, 11, 0), launch)             # 화요일
+    assert not ct.tick(conn, datetime(2026, 12, 14, 9, 0), launch)              # 월요일 10시 전
     assert ct.tick(conn, MON_11, launch) and launched == [["run"]]
     assert not ct.tick(conn, datetime(2026, 12, 14, 15, 0), launch)             # 같은 주 두 번 안 함
-    assert ct.tick(conn, datetime(2026, 12, 21, 10, 5), launch)                 # 다음 주 월요일
+    assert not ct.tick(conn, datetime(2026, 12, 15, 11, 0), launch)             # 화요일도 (이미 했음)
+    assert ct.tick(conn, datetime(2026, 12, 23, 8, 0), launch)                  # 1.08: 월요일에 꺼져 있었으면 수요일 켤 때
+    assert ct.tick(conn, datetime(2026, 12, 28, 10, 5), launch)                 # 다음 주 월요일
     db.set_setting(conn, "contest.enabled", "0")
-    assert not ct.tick(conn, datetime(2026, 12, 28, 11, 0), launch)
+    assert not ct.tick(conn, datetime(2027, 1, 4, 11, 0), launch)
 
 
 def test_run_finds_screens_writes_and_applies(conn, data_dir):
@@ -85,6 +86,9 @@ def test_run_finds_screens_writes_and_applies(conn, data_dir):
     assert by["001"]["status"] == "applied" and by["001"]["entry"] == "푸른물결다리" and by["001"]["evidence"]
     assert by["002"]["status"] == "applied" and by["002"]["experience_id"]                 # 사연은 실제 경험으로
     assert "AI 생성물 금지" in by["003"]["reason"] and by["003"]["status"] == "skipped"
+    assert ct.screen(by["002"], {"name": "a", "phone": "b", "address": "c"}, MON_11, True) == ""
+    assert "AI 생성물 금지" in ct.screen({**dict(by["002"]), "rules": json.dumps({"ai_banned": True})}, {"name": "a", "phone": "b", "address": "c"}, MON_11, True)
+    assert "칸 이름: 내용" in ct.apply_prompt(by["001"], "다리 이름: 푸른물결다리\n뜻: 강", {}, ct.folder() / "x.png")[0]
     assert "이메일" in by["004"]["reason"] and "결제" in by["005"]["reason"] and "마감" in by["006"]["reason"]
     assert by["007"]["status"] == "needs_user" and "본인 인증" in by["007"]["reason"]
     assert "작품" in by["008"]["reason"]
@@ -180,3 +184,20 @@ def test_workers_may_run_only_ego_browser(monkeypatch):
     assert "`ego-browser` 로 시작하는 것만" in seen["prompt"]
     codex_cli.run("s", "u", exe=["codex"], runner=codex_runner)
     assert "read-only" in seen["codex"]                                                     # 평소 분석은 그대로
+
+
+def test_worker_allows_bare_command_name_and_puts_its_folder_on_path(conn, monkeypatch, tmp_path):
+    """1.08: 작업자는 'ego-browser …' 라고 치므로 허용 규칙도 그 이름 (전체 경로면 모두 막힘)."""
+    from radio_helper.quizbot import claude_cli
+
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: ["claude"])
+    seen = {}
+    monkeypatch.setattr(claude_cli, "run", lambda *a, **kw: seen.update(kw) or {"data": {"contests": []}})
+    db.set_setting(conn, "quizbot.billing", "subscription")
+    exe = str(tmp_path / "bin" / "ego-browser.cmd")
+    ask, who = ct.worker(conn, exe)
+    ask("s", "u", ct.CONTEST_SCHEMA, 10)
+    assert who == "Claude Code" and seen["allow"] == ("Bash(ego-browser:*)",) and seen["tools"] == ("Bash",)
+    import os
+    assert os.environ["PATH"].startswith(str(tmp_path / "bin") + os.pathsep)
+    assert "중괄호 { }" in ct.ego_rules("ego-browser")

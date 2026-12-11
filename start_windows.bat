@@ -53,8 +53,8 @@ if "%RH_SETUP%"=="2" goto nopackages
 goto runstart
 :oldpackages
 rem setup_packages.py is missing (an older version was put back): install the old way.
-".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
-".venv\Scripts\python.exe" -m pip install -q -r requirements-quiz.txt
+".venv\Scripts\python.exe" -m pip install -q --no-compile -r requirements.txt
+".venv\Scripts\python.exe" -m pip install -q --no-compile -r requirements-quiz.txt
 :runstart
 rem Run the helper. If it stops unexpectedly (not Ctrl+C), start it again automatically.
 rem Code 3 with update_restart.flag = a new version was installed: check packages and start again (listening continues).

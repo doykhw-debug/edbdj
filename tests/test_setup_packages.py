@@ -30,7 +30,7 @@ class Pip:
         self.fail, self.calls = fail, []
 
     def __call__(self, cmd):
-        self.calls.append(cmd[6:])            # python -m pip install -q --disable-pip-version-check 뒤
+        self.calls.append(cmd[7:])            # python -m pip install -q --disable-pip-version-check --no-compile 뒤
         joined = " ".join(cmd)
         return type("R", (), {"returncode": 1 if any(f in joined for f in self.fail) else 0})()
 
@@ -139,3 +139,34 @@ def test_rollback_keeps_launcher_helpers(tmp_path, monkeypatch):
         encoding="utf-8")
     assert rollback_update.main(program) == 0
     assert (program / "setup_packages.py").exists() and not (program / "new_mod.py").exists()
+
+
+# ── 1.08: 사용자 PC 의 pip 'assert os.path.exists(pyc_path)' · 반만 설치된 pywin32 ─────────────────
+def test_pip_skips_pyc_compile_and_heals_half_installed_pywin32(program, tmp_path, monkeypatch):
+    pip = Pip()
+    sp.pip(["x"], pip)
+    assert pip.calls == [["x"]] and sp.PIP_FLAGS[-1] == "--no-compile"
+
+    site = tmp_path / "site-packages"
+    (site / "win32" / "lib").mkdir(parents=True)
+    (site / "pywin32.pth").write_text("import pywin32_bootstrap\n", encoding="utf-8")
+    assert sp.pywin32_broken(site)                                    # .pth 는 있는데 bootstrap 없음 (화면의 오류)
+    assert sp.heal_pywin32(pip, site) and pip.calls[-1] == ["--force-reinstall", "--no-deps", "pywin32"]
+    assert not (site / "pywin32.pth").exists()
+    (site / "win32" / "lib" / "pywin32_bootstrap.py").write_text("", encoding="utf-8")
+    (site / "pywin32.pth").write_text("import pywin32_bootstrap\n", encoding="utf-8")
+    assert not sp.pywin32_broken(site) and not sp.heal_pywin32(pip, site)   # 제대로 설치됐으면 손대지 않음
+    assert not sp.pywin32_broken(tmp_path / "없음")
+
+
+def test_installed_but_unimportable_package_counts_as_missing_and_is_reinstalled(program, monkeypatch, capsys):
+    monkeypatch.setattr(sp, "supported", lambda version=None: True)
+
+    def load(mod):
+        if mod == "pywinauto":
+            raise ImportError("No module named 'win32gui'")           # pywin32 가 깨져 pywinauto 를 못 불러옴
+    assert sp.missing({"pywinauto": "pywinauto (고릴라 화면 조작)"}, finder(), load) == ["pywinauto (고릴라 화면 조작)"]
+    assert sp.missing({"pywinauto": "pywinauto (고릴라 화면 조작)"}, finder()) == []           # find_spec 만으로는 모름
+    pip = Pip()
+    sp.reinstall_broken(["pywinauto (고릴라 화면 조작)"], pip)
+    assert [c[-1] for c in pip.calls] == ["pywin32", "pywinauto"] and "다시 설치" in capsys.readouterr().out
