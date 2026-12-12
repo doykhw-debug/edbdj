@@ -201,3 +201,38 @@ def test_worker_allows_bare_command_name_and_puts_its_folder_on_path(conn, monke
     import os
     assert os.environ["PATH"].startswith(str(tmp_path / "bin") + os.pathsep)
     assert "중괄호 { }" in ct.ego_rules("ego-browser")
+
+
+def test_progress_is_shown_while_running_and_errors_reach_the_screen(client, conn, data_dir, monkeypatch):
+    """1.09 사용자: '눌러도 반응이 없으니 답답' — 단계별 진행·오류를 화면에."""
+    setup(conn)
+    ct.run(conn, MON_11, ask=Worker([FOUND[0]]), call=writer(conn), ego="ego-browser")
+    st = ct.progress_view(conn)
+    assert st["done"] and st["text"].startswith("끝: 새로 찾음 1") and not st["alive"]
+    page = client.get("/contests").get_data(as_text=True)
+    assert "끝: 새로 찾음 1" in page and "http-equiv=\"refresh\"" not in page
+
+    ct.progress(conn, "[가] 에고라이트로 응모하는 중")                      # 이 프로세스가 살아 있으므로 '돌아가는 중'
+    st = ct.progress_view(conn)
+    assert st["alive"] and st["minutes"] == 0
+    page = client.get("/contests").get_data(as_text=True)
+    assert "돌아가는 중" in page and 'http-equiv="refresh" content="15"' in page and "응모하는 중" in page
+    from radio_helper.quizbot import claude_cli
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: ["claude"])
+    monkeypatch.setattr(ct, "find_ego", lambda saved="": "ego-browser")
+    r = client.post("/contests/run", data={"csrf_token": csrf(client, "/contests")}, follow_redirects=True)
+    assert "이미 찾기·응모가 돌고 있습니다" in r.get_data(as_text=True)
+
+    db.set_setting(conn, ct.PROGRESS_KEY, json.dumps({"at": "2026-12-14 10:00:00", "text": "찾는 중", "pid": 999999999, "done": False}))
+    page = client.get("/contests").get_data(as_text=True)
+    assert "끝나지 않은 채 사라졌습니다" in page                                # 프로세스가 없음
+
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+    from radio_helper.quizbot import codex_cli
+    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+    r = client.post("/contests/run", data={"csrf_token": csrf(client, "/contests")}, follow_redirects=True)
+    assert "AI 작업자가 없습니다" in r.get_data(as_text=True)                  # 누르자마자 알림 (뒤에서 죽지 않게)
+    with __import__("pytest").raises(ct.ContestError):
+        monkeypatch.setattr(ct, "run", lambda c: (_ for _ in ()).throw(ct.ContestError("작업자 없음")))
+        ct.main(["run"])
+    assert ct.progress_view(conn)["text"] == "못 함: 작업자 없음"

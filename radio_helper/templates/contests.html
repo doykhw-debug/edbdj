@@ -17,10 +17,18 @@
 {% if not ego %}<div class="flash warn">에고라이트의 <code>ego-browser</code> 명령을 찾지 못했습니다 — 에고라이트를 설치하고 첫 설정(onboarding)을 마치면
   자동으로 찾습니다. 다른 곳에 있으면 아래 '명령 위치'에 적으세요.</div>{% endif %}
 
+{% if progress and progress.alive %}<meta http-equiv="refresh" content="15">{% endif %}
 <div class="panel">
-  <h2>지금 상태</h2>
+  <h2>지금 상태 {% if progress and progress.alive %}<span class="badge ok">돌아가는 중</span>{% elif progress and not progress.done %}<span class="badge warn">멈춤</span>{% endif %}</h2>
+  {% if progress %}
+  <p><b>{{ progress.text }}</b> <span class="muted">({{ progress.at }}{% if progress.alive %} · {{ progress.minutes }}분째 · 15초마다 새로 고침{% endif %})</span></p>
+  {% if progress.alive and progress.minutes >= 35 %}<p class="flash warn">35분 넘게 같은 단계입니다. 에고라이트 창에서 AI 작업자가 멈춰 있는지 보세요 (로그인·보안 문자가 떠 있으면 직접 처리). 그래도 그대로면 검은 창을 닫고 다시 누르세요.</p>{% endif %}
+  {% if not progress.alive and not progress.done %}<p class="flash warn">진행 중이던 프로그램이 끝나지 않은 채 사라졌습니다 (검은 창을 닫았거나 오류). 아래 기록을 보고 다시 눌러 보세요.</p>{% endif %}
+  {% endif %}
+  {% if worker_ok %}<p class="flash warn">{{ worker_ok }}</p>{% endif %}
   <p>이번 주 실행: <b>{{ last_week or '아직 없음' }}</b>{% if started %} · 마지막 시작 {{ started }}{% endif %}
     {% if log %} · 기록 <code>{{ log }}</code>{% endif %}</p>
+  {% if log_tail %}<details><summary>실행 기록 끝부분</summary><pre style="white-space:pre-wrap;font-size:12px">{{ log_tail }}</pre></details>{% endif %}
   <p>{% for k, label in ct.STATUS.items() %}<a href="{{ url_for('contests_page', status=k) }}">{{ label }} {{ counts.get(k, 0) }}</a>{{ ' · ' if not loop.last }}{% endfor %}
     {% if status %} · <a href="{{ url_for('contests_page') }}">모두 보기</a>{% endif %}</p>
   {% if not server_mode %}

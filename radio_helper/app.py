@@ -2460,7 +2460,27 @@ def create_app(data_dir: str | None = None) -> Flask:
                                ego=ct.find_ego(ct.get(g.conn, "contest.ego_path")),
                                last_week=db.get_setting(g.conn, ct.LAST_KEY), started=db.get_setting(g.conn, ct.STARTED_KEY),
                                log=db.get_setting(g.conn, ct.LOG_KEY), region=db.get_profile(g.conn).get("region"),
+                               progress=ct.progress_view(g.conn), log_tail=contests_log_tail(db.get_setting(g.conn, ct.LOG_KEY)),
+                               worker_ok=contests_worker_ok(),
                                experiences=len(ct.experiences(g.conn)), server_mode=server.is_server())
+
+    def contests_log_tail(name: str, chars: int = 1500) -> str:
+        if not re.fullmatch(r"contests_[0-9_a-f]+\.log", name or ""):
+            return ""
+        path = db.data_dir() / "logs" / name
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")[-chars:]
+        except OSError:
+            return ""
+
+    def contests_worker_ok() -> str:
+        """에고라이트를 움직일 AI 작업자(Claude Code / Codex)가 있는지. 없으면 안내 글, 있으면 빈 글."""
+        from .quizbot import claude_cli, codex_cli
+
+        if claude_cli.find_claude() or codex_cli.find_codex():
+            return ""
+        return ("에고라이트를 움직일 AI 작업자가 없습니다 — Claude Code(Claude 구독) 또는 Codex(ChatGPT 구독)를 설치하고 "
+                "로그인하세요 (설정 → AI 연결).")
 
     @app.post("/contests/settings")
     def contests_settings():
@@ -2488,6 +2508,10 @@ def create_app(data_dir: str | None = None) -> Flask:
             flash("공모전 응모는 PC(에고라이트가 있는 컴퓨터)에서만 합니다.", "warn")
         elif not ct.find_ego(ct.get(g.conn, "contest.ego_path")):
             flash("에고라이트의 ego-browser 명령을 찾지 못했습니다 — 에고라이트를 설치하고 첫 설정을 마치세요.", "error")
+        elif contests_worker_ok():
+            flash(contests_worker_ok(), "error")
+        elif (ct.progress_view(g.conn) or {}).get("alive"):
+            flash("이미 찾기·응모가 돌고 있습니다. 아래 진행 상황을 보세요.", "warn")
         else:
             ct.start(g.conn)
             flash("공모전·이벤트 찾기·응모를 뒤에서 시작했습니다 (에고라이트 · 몇십 분 걸릴 수 있음).")

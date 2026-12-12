@@ -35,6 +35,7 @@ ME_KEYS = {"name": "이름", "phone": "휴대폰 번호", "email": "이메일", 
 DEFAULTS = {"contest.enabled": "1", "contest.hour": "10", "contest.max_per_week": "10", "contest.scopes": "public,local,company,sites",
             "contest.ego_path": ""}
 LAST_KEY, STARTED_KEY, LOG_KEY = "contest.last_week", "contest.started_at", "contest.log"
+PROGRESS_KEY = "contest.progress"      # 1.09: 지금 하는 일 {at, text, pid, done} — '공모전' 화면이 15초마다 보여 줌
 SEARCH_TIMEOUT, APPLY_TIMEOUT = 1800, 900
 EGO = "ego-browser"
 MAX_TRIES = 2
@@ -81,6 +82,30 @@ def get(conn, key: str) -> str:
 def me(conn) -> dict:
     """응모에 넣을 내 정보 (이 PC 에만 저장)."""
     return {k: (db.get_setting(conn, f"contest.me.{k}") or "").strip() for k in ME_KEYS}
+
+
+def progress(conn, text: str, done: bool = False) -> None:
+    """지금 하는 일을 화면에 보이게 적는다 (1.09: '눌러도 반응이 없다' — 뒤에서 도는 동안 단계를 보여 줌)."""
+    db.set_setting(conn, PROGRESS_KEY, json.dumps({"at": db.now(), "text": text[:300], "pid": os.getpid(), "done": done},
+                                                 ensure_ascii=False))
+
+
+def progress_view(conn, now: datetime | None = None) -> dict | None:
+    """화면용: {text, at, done, alive, minutes}. 없으면 None."""
+    from .autofill import pid_alive
+
+    try:
+        st = json.loads(db.get_setting(conn, PROGRESS_KEY) or "")
+    except ValueError:
+        return None
+    now = now or datetime.now()
+    try:
+        minutes = (now - datetime.strptime(st.get("at", ""), "%Y-%m-%d %H:%M:%S")).total_seconds() / 60
+    except ValueError:
+        minutes = 0.0
+    st["minutes"] = round(minutes)
+    st["alive"] = (not st.get("done")) and pid_alive(int(st.get("pid") or 0))
+    return st
 
 
 def folder() -> Path:
@@ -132,6 +157,8 @@ def start(conn, launch=None) -> str:
 
         launch = lambda args: launch_module("radio_helper.contests", args, "contests")   # noqa: E731
     db.set_setting(conn, STARTED_KEY, db.now())
+    db.set_setting(conn, PROGRESS_KEY, json.dumps({"at": db.now(), "text": "시작하는 중 (뒤에서 새 프로그램을 켬)", "pid": 0,
+                                                 "done": False}, ensure_ascii=False))
     name = launch(["run"])
     db.set_setting(conn, LOG_KEY, name or "")
     db.log(conn, "contest", "공모전·이벤트 찾기·응모를 시작했습니다 (에고라이트)")
@@ -344,13 +371,16 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
     """찾기 → 걸러 내기 → 응모 글 → 응모. ask: 에고라이트 작업자, call: 글 짓는 AI (시험에서 바꿈)."""
     now = now or datetime.now()
     out = {"found": 0, "applied": 0, "skipped": 0, "needs_user": 0, "failed": 0}
+    progress(conn, "에고라이트와 AI 작업자를 확인하는 중")
     ego = ego or find_ego(get(conn, "contest.ego_path"))
     if not ego:
         db.log(conn, "contest", "에고라이트의 ego-browser 명령을 찾지 못했습니다 — 에고라이트를 설치하고 첫 설정을 마치세요")
+        progress(conn, "못 함: 에고라이트의 ego-browser 명령이 없음", done=True)
         return {**out, "error": "ego-browser 없음"}
     if ask is None:
         ask, who = worker(conn, ego)
         db.log(conn, "contest", f"{who} 로 에고라이트를 씁니다")
+        progress(conn, f"{who} 로 에고라이트를 열어 공모전을 찾는 중 (사이트 여러 곳 · 보통 5~20분)")
     if call is None:
         from .quizbot import answerer
 
@@ -362,8 +392,10 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
         found = (ask(system, user, CONTEST_SCHEMA, SEARCH_TIMEOUT) or {}).get("contests") or []
     except Exception as e:
         db.log(conn, "contest", f"공모전 찾기 오류: {type(e).__name__}: {str(e)[:200]}")
+        progress(conn, f"못 함: 찾기 오류 — {str(e)[:150]}", done=True)
         return {**out, "error": str(e)[:200]}
     out["found"] = save_found(conn, found)
+    progress(conn, f"새로 찾음 {out['found']}개 · 조건을 걸러 내는 중")
     mine = me(conn)
     has_exp = bool(experiences(conn))
     limit = int(get(conn, "contest.max_per_week") or 10)
@@ -384,6 +416,7 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
             continue
         if applied_this_week(conn, now) >= limit:
             break   # 이번 주 상한 — 남은 것은 다음 주에
+        progress(conn, f"[{row['title'][:30]}] 응모 글을 쓰는 중")
         try:
             entry, eid, why = (row["entry"], row["experience_id"], "") if row["entry"] else write_entry(conn, row, call)
         except Exception as e:
@@ -396,6 +429,7 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
             continue
         _set(conn, row["id"], entry=entry, experience_id=eid)
         shot = folder() / f"contest_{row['id']}.png"
+        progress(conn, f"[{row['title'][:30]}] 에고라이트로 응모하는 중 (양식 채우고 제출 · 몇 분)")
         system, user = apply_prompt(row, entry, mine, shot)
         try:
             res = ask(system, user, APPLY_SCHEMA, APPLY_TIMEOUT) or {}
@@ -408,8 +442,10 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
              applied_at=now.strftime("%Y-%m-%d %H:%M:%S") if status == "applied" else None)
         out[status if status in out else "failed"] += 1
         db.log(conn, "contest", f"[{row['title'][:40]}] {STATUS[status]}: {note[:120]}")
-    db.log(conn, "contest", f"공모전 찾기·응모 끝: 새로 찾음 {out['found']} · 응모 {out['applied']} · 직접 해야 함 {out['needs_user']} · "
-                            f"건너뜀 {out['skipped']} · 못 함 {out['failed']}")
+    summary = (f"새로 찾음 {out['found']} · 응모 {out['applied']} · 직접 해야 함 {out['needs_user']} · "
+               f"건너뜀 {out['skipped']} · 못 함 {out['failed']}")
+    db.log(conn, "contest", "공모전 찾기·응모 끝: " + summary)
+    progress(conn, "끝: " + summary, done=True)
     return out
 
 
@@ -421,7 +457,12 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect()
     try:
         db.init_db(conn)
-        print(json.dumps(run(conn), ensure_ascii=False))
+        try:
+            print(json.dumps(run(conn), ensure_ascii=False))
+        except Exception as e:          # 1.09: 작업자 없음 같은 오류도 화면에 보이게 (예전엔 기록 파일에만 남았음)
+            db.log(conn, "contest", f"공모전 찾기·응모 오류: {type(e).__name__}: {str(e)[:200]}")
+            progress(conn, f"못 함: {str(e)[:200]}", done=True)
+            raise
     finally:
         conn.close()
     return 0
