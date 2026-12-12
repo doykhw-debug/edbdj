@@ -2461,7 +2461,7 @@ def create_app(data_dir: str | None = None) -> Flask:
                                last_week=db.get_setting(g.conn, ct.LAST_KEY), started=db.get_setting(g.conn, ct.STARTED_KEY),
                                log=db.get_setting(g.conn, ct.LOG_KEY), region=db.get_profile(g.conn).get("region"),
                                progress=ct.progress_view(g.conn), log_tail=contests_log_tail(db.get_setting(g.conn, ct.LOG_KEY)),
-                               worker_ok=contests_worker_ok(),
+                               worker_ok=contests_worker_ok(), worker_log=contests_worker_log(),
                                experiences=len(ct.experiences(g.conn)), server_mode=server.is_server())
 
     def contests_log_tail(name: str, chars: int = 1500) -> str:
@@ -2470,6 +2470,14 @@ def create_app(data_dir: str | None = None) -> Flask:
         path = db.data_dir() / "logs" / name
         try:
             return path.read_text(encoding="utf-8", errors="replace")[-chars:]
+        except OSError:
+            return ""
+
+    def contests_worker_log(chars: int = 6000) -> str:
+        from . import contests as ct
+
+        try:
+            return (ct.folder() / ct.WORKER_LOG).read_text(encoding="utf-8", errors="replace")[-chars:]
         except OSError:
             return ""
 

@@ -236,3 +236,32 @@ def test_progress_is_shown_while_running_and_errors_reach_the_screen(client, con
         monkeypatch.setattr(ct, "run", lambda c: (_ for _ in ()).throw(ct.ContestError("작업자 없음")))
         ct.main(["run"])
     assert ct.progress_view(conn)["text"] == "못 함: 작업자 없음"
+
+
+def test_worker_transcript_is_recorded_without_personal_values(monkeypatch, data_dir, capsys, client):
+    """1.10 사용자 '수집이 하나도 안 되는데': 작업자가 친 명령·받은 답·막힌 것을 기록 파일에 남기고 화면에서 본다 (내 정보 값은 지움)."""
+    from radio_helper.quizbot import claude_cli
+
+    events = [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ego-browser skill"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "사용법 …", "is_error": False}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ego-browser nodejs <<'EOF'\nx\nEOF"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": "Error: not onboarded 010-1111-2222"}], "is_error": True}]}},
+        {"type": "system", "subtype": "permission_denied", "decision_reason": "Contains brace with quote character"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "사이트가 열리지 않아 그만둡니다."}]}},
+        {"type": "result", "subtype": "success", "result": "{}", "structured_output": {"contests": []}},
+    ]
+    monkeypatch.setattr(claude_cli, "_run", lambda cmd, stdin="", timeout=0, cwd=None: SimpleNamespace(
+        stdout="\n".join(json.dumps(e, ensure_ascii=False) for e in events), stderr="", returncode=0))
+    done = claude_cli.run("s", "u", schema=ct.CONTEST_SCHEMA, tools=("Bash",), exe=["claude"], allow=("Bash(ego-browser:*)",))
+    assert done["steps"][0] == "▶ Bash: ego-browser skill" and done["steps"][1] == "◀ 사용법 …"
+    assert done["steps"][3].startswith("✖ Error: not onboarded") and done["steps"][4].startswith("✖ 막힘: Contains brace")
+    assert done["steps"][5].startswith("💬 사이트가")
+    ct._mine_cache.update({"phone": "010-1111-2222"})
+    assert ct.record(done) == {"contests": []}
+    text = (ct.folder() / ct.WORKER_LOG).read_text(encoding="utf-8")
+    assert "ego-browser skill" in text and "010-1111-2222" not in text and "■■■" in text
+    assert "작업자 기록" in capsys.readouterr().out
+    page = client.get("/contests").get_data(as_text=True)
+    assert "작업자 기록" in page and "not onboarded" in page
+    ct._mine_cache.clear()

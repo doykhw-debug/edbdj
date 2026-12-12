@@ -283,7 +283,7 @@ def _run_once(system, user, schema, images, search, model, effort, timeout, exe,
             answer = ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    failure, messages, usage = "", [], {}
+    failure, messages, usage, steps = "", [], {}, []
     for line in (done.stdout or "").splitlines():
         try:
             event = json.loads(line)
@@ -301,6 +301,10 @@ def _run_once(system, user, schema, images, search, model, effort, timeout, exe,
             item = event.get("item") or {}
             if item.get("type") == "agent_message" and (item.get("text") or "").strip():
                 messages.append(item["text"])
+                steps.append("💬 " + item["text"].strip()[:300])
+            elif item.get("type") == "command_execution":    # 1.10: 실행한 명령과 결과 (공모전 기록용)
+                steps.append("▶ " + str(item.get("command") or "")[:400])
+                steps.append("◀ " + str(item.get("aggregated_output") or "")[:500])
     if not answer.strip() and messages:
         answer = messages[-1]
     if failure or (done.returncode not in (0, None) and not answer.strip()):
@@ -318,7 +322,7 @@ def _run_once(system, user, schema, images, search, model, effort, timeout, exe,
             data = drop_nulls(_json_text(answer))
         except ValueError:
             raise CodexCliError("Codex 가 정해진 형식(JSON)으로 답하지 않았습니다.")
-    return {"text": answer, "data": data, "usage": usage, "model": model or "Codex 기본"}
+    return {"text": answer, "data": data, "usage": usage, "model": model or "Codex 기본", "steps": steps}
 
 
 def status(exe: list[str] | None = None, timeout: float = 60, runner=None) -> dict:

@@ -187,17 +187,41 @@ def worker(conn, ego: str):
             model = config.get(conn, "quizbot.model") or None
 
             def ask(system, user, schema, timeout, _m=model):
-                return claude_cli.run(system, user, schema=schema, tools=("Bash",), model=_m, effort="medium",
-                                      timeout=timeout, allow=(f"Bash({cmd}:*)",))["data"]
+                return record(claude_cli.run(system, user, schema=schema, tools=("Bash",), model=_m, effort="medium",
+                                             timeout=timeout, allow=(f"Bash({cmd}:*)",)))
             return ask, "Claude Code"
         if kind == "codex" and codex_cli.find_codex():
             model = config.get(conn, "quizbot.chatgpt_model") or None
 
             def ask(system, user, schema, timeout, _m=model):
-                return codex_cli.run(system, user, schema=schema, model=_m, effort="medium", timeout=timeout,
-                                     commands=cmd)["data"]
+                return record(codex_cli.run(system, user, schema=schema, model=_m, effort="medium", timeout=timeout,
+                                            commands=cmd))
             return ask, "Codex"
     raise ContestError("에고라이트를 움직일 AI 작업자가 없습니다 — Claude Code(Claude 구독) 또는 Codex(ChatGPT 구독)를 설치하고 로그인하세요")
+
+
+WORKER_LOG = "worker.txt"       # 1.10: 작업자가 한 일 (data/contests/worker.txt, 화면에서 펼쳐 봄) — 내 정보 값은 지움
+
+
+def record(done: dict, mine: dict | None = None) -> dict | None:
+    """작업자의 한 일(명령·결과·말)을 기록 파일에 남기고 결과만 돌려준다. 찾기가 0건이거나 응모가 안 될 때 까닭을 보려고."""
+    lines = done.get("steps") or []
+    text = "\n".join(lines)
+    for v in (mine or _mine_cache).values():      # 응모에 넣은 내 정보 값이 결과에 섞여 있으면 지움
+        if v:
+            text = text.replace(v, "■■■")
+    stamp = db.now()
+    print(f"[작업자 기록 {stamp}] {len(lines)}단계\n{text}\n", flush=True)
+    try:
+        path = folder() / WORKER_LOG
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        path.write_text((old + f"\n===== {stamp} =====\n{text}\n")[-60000:], encoding="utf-8")
+    except OSError:
+        pass
+    return done.get("data")
+
+
+_mine_cache: dict = {}
 
 
 def ego_rules(ego: str) -> str:
@@ -397,6 +421,7 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
     out["found"] = save_found(conn, found)
     progress(conn, f"새로 찾음 {out['found']}개 · 조건을 걸러 내는 중")
     mine = me(conn)
+    _mine_cache.update(mine)
     has_exp = bool(experiences(conn))
     limit = int(get(conn, "contest.max_per_week") or 10)
     rows = conn.execute("SELECT * FROM contests WHERE status = 'found' OR (status = 'failed' AND tries < ?) "
@@ -442,6 +467,8 @@ def run(conn, now: datetime | None = None, ask=None, call=None, ego: str | None 
              applied_at=now.strftime("%Y-%m-%d %H:%M:%S") if status == "applied" else None)
         out[status if status in out else "failed"] += 1
         db.log(conn, "contest", f"[{row['title'][:40]}] {STATUS[status]}: {note[:120]}")
+    if out["found"] == 0 and not rows:
+        db.log(conn, "contest", "하나도 찾지 못했습니다 — '공모전' 화면의 '작업자 기록'에서 에고라이트 명령이 어떻게 답했는지 보세요")
     summary = (f"새로 찾음 {out['found']} · 응모 {out['applied']} · 직접 해야 함 {out['needs_user']} · "
                f"건너뜀 {out['skipped']} · 못 함 {out['failed']}")
     db.log(conn, "contest", "공모전 찾기·응모 끝: " + summary)

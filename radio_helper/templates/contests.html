@@ -28,6 +28,8 @@
   {% if worker_ok %}<p class="flash warn">{{ worker_ok }}</p>{% endif %}
   <p>이번 주 실행: <b>{{ last_week or '아직 없음' }}</b>{% if started %} · 마지막 시작 {{ started }}{% endif %}
     {% if log %} · 기록 <code>{{ log }}</code>{% endif %}</p>
+  {% if worker_log %}<details {{ 'open' if progress and progress.done and '새로 찾음 0' in progress.text }}><summary>작업자 기록 — AI 작업자가 에고라이트에 친 명령(▶)과 받은 답(◀), 막힌 것(✖)</summary>
+    <pre style="white-space:pre-wrap;font-size:12px;max-height:60vh;overflow:auto">{{ worker_log }}</pre></details>{% endif %}
   {% if log_tail %}<details><summary>실행 기록 끝부분</summary><pre style="white-space:pre-wrap;font-size:12px">{{ log_tail }}</pre></details>{% endif %}
   <p>{% for k, label in ct.STATUS.items() %}<a href="{{ url_for('contests_page', status=k) }}">{{ label }} {{ counts.get(k, 0) }}</a>{{ ' · ' if not loop.last }}{% endfor %}
     {% if status %} · <a href="{{ url_for('contests_page') }}">모두 보기</a>{% endif %}</p>

@@ -194,7 +194,7 @@ def run(system: str, content, schema: dict | None = None, tools: tuple[str, ...]
             raise ClaudeCliError(f"Claude Code 를 실행하지 못했습니다: {type(e).__name__}", "missing")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    result, texts = None, []
+    result, texts, steps = None, [], []     # steps(1.10): 한 일 ('▶ 명령' / '◀ 결과' / '✖ 막힘') — 공모전 기록용
     for line in (done.stdout or "").splitlines():
         try:
             event = json.loads(line)
@@ -204,8 +204,23 @@ def run(system: str, content, schema: dict | None = None, tools: tuple[str, ...]
             continue
         if event.get("type") == "assistant":
             for block in (event.get("message") or {}).get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "text" and (block.get("text") or "").strip():
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and (block.get("text") or "").strip():
                     texts.append(block["text"])
+                    steps.append("💬 " + block["text"].strip()[:300])
+                elif block.get("type") == "tool_use":
+                    inp = block.get("input") or {}
+                    steps.append(f"▶ {block.get('name')}: " + str(inp.get("command") or json.dumps(inp, ensure_ascii=False))[:400])
+        elif event.get("type") == "user":
+            for block in (event.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    body = block.get("content")
+                    if isinstance(body, list):
+                        body = " ".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
+                    steps.append(("✖ " if block.get("is_error") else "◀ ") + str(body or "").strip()[:500])
+        elif event.get("type") == "system" and event.get("subtype") == "permission_denied":
+            steps.append("✖ 막힘: " + str(event.get("decision_reason") or event.get("message") or "")[:200])
         elif event.get("type") == "result":
             result = event
     if result is None or result.get("is_error") or result.get("subtype") != "success":
@@ -222,7 +237,7 @@ def run(system: str, content, schema: dict | None = None, tools: tuple[str, ...]
             data = json.loads(result.get("result") or "")
         except ValueError:
             raise ClaudeCliError("Claude Code 가 정해진 형식(JSON)으로 답하지 않았습니다.")
-    return {"text": result.get("result") or "", "data": data, "texts": texts}
+    return {"text": result.get("result") or "", "data": data, "texts": texts, "steps": steps}
 
 
 def status(exe: list[str] | None = None, timeout: float = 60) -> dict:
